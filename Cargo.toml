@@ -1,0 +1,25 @@
+[package]
+name = "swissecho"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "SMS and WhatsApp notifications for Laravel Rust, routed per country across Termii, Twilio, Vonage and six more gateways"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/tekkenking/swissecho-rust"
+keywords = ["laravel", "sms", "whatsapp", "notifications", "twilio"]
+categories = ["web-programming", "api-bindings"]
+
+[dependencies]
+laravel-rust = { version = "0.1.4", default-features = false }
+md-5 = "0.11.0"
+phonenumber = "0.3.10"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+url = "2.5.9"
