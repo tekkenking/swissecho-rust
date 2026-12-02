@@ -225,6 +225,23 @@ http.assert_sent(|request| request.data()["to"] == json!(["2348031234567"]));
 
 Keep the value `client::fake()` returns in a variable. If it's dropped, the fake stops, and requests go to the real gateway.
 
+## Coding agents
+
+New Laravel Rust apps give coding agents skills in `.agents/skills/`. Swissecho ships one too. It teaches an agent:
+
+- to use swissecho instead of the built-in `Sms` channel;
+- to set up places and `.env`;
+- to write tests that can't send a real message;
+- not to promise features swissecho doesn't have yet.
+
+Copy it from the version you installed, from the app's root:
+
+```shell
+cp -R "$(cargo metadata --format-version 1 | python3 -c 'import json,os,sys; print(next(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] == "swissecho"))')/skills/sending-sms-with-swissecho" .agents/skills/
+```
+
+Copy it again after you upgrade swissecho, so the skill matches the new version.
+
 ## Configuration reference
 
 | Variable | Default | Means |
