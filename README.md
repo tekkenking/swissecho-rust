@@ -47,7 +47,9 @@ SWISSECHO_DEFAULT_PLACE=nga
 SWISSECHO_SENDER=MyShop
 ```
 
-Until `SWISSECHO_ENABLED` is `true`, nothing is sent. Each message is written to the log instead and reported as sent, which is what you want on a development machine.
+Until `SWISSECHO_ENABLED` is `true`, nothing is sent. Each message, text included, is written to the log at INFO instead and reported as sent, which is what you want on a development machine. Make sure it is `true` in production, or one-time codes end up in your logs instead of on phones.
+
+Set `SWISSECHO_DEFAULT_PLACE` only when every user without a place of their own is in that one country. A number with no place is sent with the default place's dialling code and gateway.
 
 If a value has a space or `#` in it, put it in double quotes: `NIGERIANBULKSMS_PASSWORD="p@ss word"`. Otherwise Laravel Rust refuses to start and names the line.
 
@@ -82,6 +84,8 @@ impl Receives<Swissecho> for User {
     }
 }
 ```
+
+The place must be a configured place code, such as `nga`. If you store countries another way, such as ISO codes (`NG`), map them in `route`, and return `None` for a country you don't send to.
 
 Then send it as you would any notification:
 
@@ -193,9 +197,32 @@ A refusal is a result with `success` set to `false`, not an error. These functio
 
 Gateways that take several numbers in one request (all except Twilio, Vonage and WhatsApp) give one result for the whole request. The others give one result per number.
 
+## Gateway replies
+
+Each gateway answers in its own way. This is how Swissecho reads each one, and where each request carries the number and the text, which you need when you fake a gateway in tests:
+
+| Gateway | Number and text go in | Accepted | Refused |
+| --- | --- | --- | --- |
+| `termii` | JSON `to` (a list) and `sms` | 2xx, ID in `message_id_str` | 4xx or 5xx, reason in `message` |
+| `twilio` | Form `To` and `Body` | 2xx, ID in `sid` | 4xx or 5xx, with `code` and `message` |
+| `vonage` | Form `to` and `text` | Every `messages[].status` is `"0"` | Any other status, reason in `error-text` |
+| `nigerianbulksms` | Query string `mobiles` and `message` | `{"status":"OK",...}` | `{"error":"Login denied.","errno":"103"}`, even with a 200 |
+| `routemobile` | Query string `destination` and `message` | `1701\|number\|id` for each number | Any other four-digit code, such as `1032` |
+| `smsbroadcast` | Form `to` and `message` | `OK: number: id` lines | `BAD:number:reason` or `ERROR: reason` |
+| `tnz` | JSON `Destinations[].ToNumber` and `Message` | 2xx, ID in `MessageID` | `"Result":"Failed"` or `"Unauthorized"`, reason in `ErrorMessage` |
+| `montnets` | JSON `mobile` and `content` | `"result":0`, ID in `msgid` | Any other `result`, reason in `desc` |
+| `wirepick` | Query string `phone` and `text` | 2xx | 4xx or 5xx |
+| `whatsapp` | JSON `to`, and `text.body` or the template's parameter | 2xx, ID in `messages[0].id` | An `error` object |
+
+Any other 2xx reply counts as accepted, as in the PHP package. In tests, fake a refusal with the gateway's own error shape, not an empty body.
+
+Nigeria Bulk SMS, Route Mobile and Wirepick take the username and password in the query string, because their APIs are built that way. Keep that in mind if a proxy in front of your app logs full request URLs.
+
 ## Queued notifications and retries
 
 Queued notifications work as they do for Laravel Rust's own channels. If a gateway refuses a message with a 4xx status, the worker doesn't retry it, except for 408, 409 and 429. A refusal that comes back as 200 with an error in the body is retried, because Swissecho can't yet mark it as final (see [Limits](#limits)).
+
+A queued notification's refusal happens on the worker, so the person who asked for the text never hears about it. When someone is waiting for the text, such as a login code, `send` it instead: it waits for the gateway, up to `SWISSECHO_TIMEOUT`, and returns the refusal so you can show an error. Put a rate limit on routes like that, because every text costs money.
 
 ## Testing
 
@@ -224,6 +251,12 @@ http.assert_sent(|request| request.data()["to"] == json!(["2348031234567"]));
 ```
 
 Keep the value `client::fake()` returns in a variable. If it's dropped, the fake stops, and requests go to the real gateway.
+
+For the gateways that use GET, the number is in the URL and `request.data()` is `Null`, so check the URL instead:
+
+```rust
+http.assert_sent(|request| request.url().contains("mobiles=2348031234567"));
+```
 
 ## Coding agents
 
@@ -274,7 +307,7 @@ Copy it again after you upgrade swissecho, so the skill matches the new version.
 | `WHATSAPP_PREVIEW_URL` | `false` | Show a preview card for a link |
 | `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANGUAGE` | `en_US` for the language | See [WhatsApp](#whatsapp) |
 
-Termii, SMS Broadcast, Route Mobile and Vonage refuse a message with no sender. For these, Swissecho stops before sending and says which variable to set.
+Termii, SMS Broadcast, Route Mobile and Vonage refuse a message with no sender. For these, Swissecho stops before sending and says which variable to set, even while `SWISSECHO_ENABLED` is off. Only Termii, Twilio, Vonage and Route Mobile have a sender variable of their own; every other gateway uses `SWISSECHO_SENDER` or the message's `.sender()`.
 
 ## Limits
 

@@ -41,14 +41,15 @@ If the application already depends on swissecho, use it for every SMS unless the
 
    ```ini
    SWISSECHO_ENABLED=false
-   SWISSECHO_DEFAULT_PLACE=nga
+   SWISSECHO_DEFAULT_PLACE=
    SWISSECHO_SENDER=MyShop
    NIGERIANBULKSMS_USERNAME=
    NIGERIANBULKSMS_PASSWORD=
    ```
 
-   - While `SWISSECHO_ENABLED` is not `true`, nothing is sent. Each message is only logged and reported as sent (`mocked: true`). Tell the user it must be `true` in production. Otherwise the feature looks finished, but nobody receives a text.
-   - Termii, SMS Broadcast, Route Mobile, and Vonage need a sender ID. Without one, swissecho returns an error before it checks `SWISSECHO_ENABLED`, so set `SWISSECHO_SENDER` (or the gateway's own sender variable) on development machines too.
+   - While `SWISSECHO_ENABLED` is not `true`, nothing is sent. Each message, text included, is written to the log at INFO and reported as sent (`mocked: true`). Tell the user it must be `true` in production. Otherwise the feature looks finished, nobody receives a text, and one-time codes end up in the logs.
+   - Set `SWISSECHO_DEFAULT_PLACE` only when every user without a place of their own is in that one country. A recipient with no place is sent with the default place's dialling code and gateway, so a default of `nga` sends a foreign number written without `+` to Nigeria.
+   - Termii, SMS Broadcast, Route Mobile, and Vonage need a sender ID. Without one, swissecho returns an error before it checks `SWISSECHO_ENABLED`, so set the sender on development machines too. Only Termii (`TERMII_SENDER_ID`), Twilio (`TWILIO_FROM`), Vonage (`VONAGE_FROM`), and Route Mobile (`ROUTEMOBILE_SENDER_ID`) have a sender variable of their own; every other gateway uses `SWISSECHO_SENDER` or the message's `.sender()`.
    - Quote any value that contains a space or `#`: `NIGERIANBULKSMS_PASSWORD="p@ss word"`. Unquoted, the app refuses to start.
    - Each gateway needs its own credentials. Get the variable names from the README's configuration reference; don't invent them.
 4. In `src/testing.rs`, add `("SWISSECHO_ENABLED", "false")` to `with_envs`, so no test can send a real message even if `.env` turns sending on.
@@ -79,7 +80,7 @@ impl LoginCode {
 }
 ```
 
-The model says where it receives messages. Return `None` to skip the channel for that user. Keep this next to the model in `src/models/`:
+The model says where it receives messages. The place must be a configured place code such as `nga`, so map however the app stores countries (here, ISO codes in a `country` field). Return `None` to skip the channel for a user with no number or a country you don't send to; never send a recipient with no place, which falls back to `SWISSECHO_DEFAULT_PLACE`. Keep this next to the model in `src/models/`:
 
 ```rust
 use laravel::notification::Receives;
@@ -87,14 +88,28 @@ use swissecho::{Recipient, Swissecho};
 
 impl Receives<Swissecho> for User {
     fn route(&self) -> Option<Recipient> {
-        Some(Recipient::new(self.phone.clone()?).place(&self.country))
+        let place = match self.country.to_uppercase().as_str() {
+            "NG" => "nga",
+            "AU" => "aus",
+            _ => return None,
+        };
+
+        Some(Recipient::new(self.phone.clone()?).place(place))
     }
 }
 ```
 
-Implement `Receives<WhatsApp>` the same way if the notification has a WhatsApp method. Send it with `notification::to(&user).send(..)`, or use `.queue(..)` from handlers so the response doesn't wait on the gateway.
+If the notification has a WhatsApp method, implement `Receives<WhatsApp>` too. When users get WhatsApp on the same number, return `<Self as Receives<Swissecho>>::route(self)` from it, so both channels share the one mapping.
+
+Choose between sending and queueing:
+
+- `notification::to(&user).queue(..)` keeps the response fast, but the caller never learns about a rejection: it fails on the worker. Use it for receipts, alerts, and reminders.
+- `notification::to(&user).send(..)` waits for the gateway (up to `SWISSECHO_TIMEOUT`, 30 seconds by default) and returns its rejection as `Err`. Use it when the user is waiting for the text, such as a login code, and show them an error they can act on.
+
+Things to get right:
 
 - A `None` route skips that user silently, and `send` still returns `Ok`. When the caller must know that a message went out, such as for a login code, check the route first and return an error the caller can show.
+- A text that costs money per request, such as a login code, needs a rate limit on its route, or it invites SMS-pumping fraud.
 - Pass numbers exactly as users typed them (`0803 123 4567`, `+234 803 123 4567`). Swissecho formats each one for its place. Don't strip or prefix numbers yourself.
 - A gateway's refusal makes `send` return `Err` with the gateway's reason, such as `the tnz gateway refused the message: Invalid token`.
 - WhatsApp only delivers free text to people who messaged the business in the last 24 hours. For anyone else, set `WHATSAPP_TEMPLATE_NAME` to an approved template, and the text becomes its one body parameter.
@@ -122,7 +137,7 @@ Each choice goes from the most specific setting to the least:
 | Gateway | `Message::gateway` → the place's gateway → `SWISSECHO_SMS_GATEWAY` (default `termii`) |
 | Sender | `Message::sender` → `Recipient::sender` → the gateway's own sender variable → `SWISSECHO_SENDER` |
 
-If the model stores countries some other way (ISO alpha-2 codes, names, dialling codes), map them to the configured place codes in `route`. Don't add a place per spelling.
+If the model stores countries some other way (ISO alpha-2 codes, names, dialling codes), map them to the configured place codes in `route`, as in section 4. Don't add a place per spelling.
 
 The app refuses to start if `SWISSECHO_SMS_GATEWAY`, a place's gateway, or `SWISSECHO_DEFAULT_PLACE` names something that doesn't exist. Fix the name; don't remove the check.
 
@@ -179,13 +194,16 @@ Bind every fake to a named variable. A dropped `client::fake()` stops faking imm
           .with("api.ng.termii.com/*", client::response().json(json!({ "message_id_str": "301" })))
           .prevent_stray_requests();
 
-      swissecho::sms("08031234567", Message::new("Hi").place("nga").gateway("termii")).await?;
+      let results = swissecho::sms("08031234567", Message::new("Hi").place("nga").gateway("termii")).await?;
 
+      assert!(results.iter().all(|result| result.success));
       http.assert_sent(|request| request.data()["to"] == json!(["2348031234567"]));
       Ok(())
   }
   ```
 
+- Fake each gateway with the reply shapes in the README's "Gateway replies" table. That table also says where each gateway puts the number and text. For the GET gateways (Nigeria Bulk SMS, Route Mobile, Wirepick) they are in the URL's query string, and `request.data()` is `Null`, so check `request.url()` instead.
+- Fake a rejection with the gateway's own error shape. A 2xx reply that isn't a known error counts as accepted, so an empty or wrong fake makes a test pass when it shouldn't.
 - Never put real credentials in tests, `.env.testing`, or fixtures.
 
 ## 8. Limits to Tell the User About
