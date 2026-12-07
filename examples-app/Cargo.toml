@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-laravel-rust = { version = "0.1.4", default-features = false }
+laravel-rust = { version = "0.2.0", default-features = false }
 swissecho = { path = ".." }

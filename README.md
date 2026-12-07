@@ -28,6 +28,15 @@ WhatsApp goes through Meta's own [Cloud API](https://developers.facebook.com/doc
 cargo add swissecho
 ```
 
+Each Swissecho version works with one Laravel Rust version, because Cargo treats Laravel Rust 0.1 and 0.2 as different crates:
+
+| Your app's `laravel-rust` | Swissecho |
+| --- | --- |
+| 0.2 | 0.2 |
+| 0.1 | 0.1 (`cargo add swissecho@0.1`) |
+
+With a mismatched pair, the app doesn't compile: Rust says `SwissechoServiceProvider: ServiceProvider` or `Swissecho: laravel::notification::Channel` is not satisfied, and notes that there are multiple different versions of crate `laravel`. Change the versions to a matching pair from the table.
+
 Register the provider in `src/app.rs`:
 
 ```rust

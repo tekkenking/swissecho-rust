@@ -26,7 +26,7 @@ If the application already depends on swissecho, use it for every SMS unless the
 
 ## 3. Setup
 
-1. `cargo add swissecho`.
+1. `cargo add swissecho`. Swissecho 0.2 needs `laravel-rust` 0.2; on `laravel-rust` 0.1, use `cargo add swissecho@0.1`. A mismatch builds two copies of `laravel-rust`, and the provider then fails to compile.
 2. Register the provider in `src/app.rs`, inside `configure()`:
 
    ```rust

@@ -1,6 +1,6 @@
 [package]
 name = "swissecho"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "SMS and WhatsApp notifications for Laravel Rust, routed per country across Termii, Twilio, Vonage and six more gateways"
@@ -11,7 +11,7 @@ keywords = ["laravel", "sms", "whatsapp", "notifications", "twilio"]
 categories = ["web-programming", "api-bindings"]
 
 [dependencies]
-laravel-rust = { version = "0.1.4", default-features = false }
+laravel-rust = { version = "0.2.0", default-features = false }
 md-5 = "0.11.0"
 phonenumber = "0.3.10"
 serde = { version = "1.0.229", features = ["derive"] }
